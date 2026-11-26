@@ -5,8 +5,10 @@ const requireAuth = require("../middleware/auth");
 
 const router = express.Router();
 
+// Protect every route in this file.
 router.use(requireAuth);
 
+// Return only the user fields needed by the frontend.
 function publicUser(user) {
   return {
     id: user._id,
@@ -16,75 +18,174 @@ function publicUser(user) {
   };
 }
 
+// GET /api/profile
+// Fetch the currently logged-in user's profile.
 router.get("/", async (req, res, next) => {
   try {
     const user = await User.findById(req.userId);
-    if (!user) return res.status(404).json({ message: "User not found." });
-    res.json({ user: publicUser(user) });
+
+    if (!user) {
+      return res.status(404).json({
+        message: "User not found.",
+      });
+    }
+
+    return res.json({
+      user: publicUser(user),
+    });
   } catch (error) {
     next(error);
   }
 });
 
+// PATCH /api/profile
+// Update the logged-in user's personal or business details.
 router.patch("/", async (req, res, next) => {
   try {
-    const allowed = [
-      "name",
-      "companyName",
-      "gstin",
-      "udyamNumber",
-      "businessType",
-      "categories",
-      "state",
-      "annualTurnover",
-      "yearsOfExperience",
-    ];
+    const { name, business } = req.body;
+    const updates = {};
 
-    const updates = req.body || {};
-    const invalid = Object.keys(updates).filter((key) => !allowed.includes(key));
+    // Update personal account name if provided.
+    if (name !== undefined) {
+      if (typeof name !== "string" || !name.trim()) {
+        return res.status(400).json({
+          message: "Name must be a non-empty string.",
+        });
+      }
 
-    if (invalid.length) {
+      updates.name = name.trim();
+    }
+
+    // Update business details if provided.
+    if (business !== undefined) {
+      if (
+        business === null ||
+        typeof business !== "object" ||
+        Array.isArray(business)
+      ) {
+        return res.status(400).json({
+          message: "Business must be a valid object.",
+        });
+      }
+
+      const allowedBusinessFields = [
+        "companyName",
+        "gstin",
+        "udyamNumber",
+        "businessType",
+        "categories",
+        "state",
+        "annualTurnover",
+        "yearsOfExperience",
+        "documents",
+      ];
+
+      const unsupportedFields = Object.keys(business).filter(
+        (field) => !allowedBusinessFields.includes(field)
+      );
+
+      if (unsupportedFields.length > 0) {
+        return res.status(400).json({
+          message: `Unsupported business fields: ${unsupportedFields.join(", ")}`,
+        });
+      }
+
+      // Validate business field values.
+      if (
+        business.companyName !== undefined &&
+        typeof business.companyName !== "string"
+      ) {
+        return res.status(400).json({
+          message: "Company name must be a string.",
+        });
+      }
+
+      if (
+        business.state !== undefined &&
+        typeof business.state !== "string"
+      ) {
+        return res.status(400).json({
+          message: "State must be a string.",
+        });
+      }
+
+      if (
+        business.documents !== undefined &&
+        typeof business.documents !== "string"
+      ) {
+        return res.status(400).json({
+          message: "Documents must be a string.",
+        });
+      }
+
+      if (
+        business.categories !== undefined &&
+        (
+          !Array.isArray(business.categories) ||
+          !business.categories.every(
+            (category) => typeof category === "string"
+          )
+        )
+      ) {
+        return res.status(400).json({
+          message: "Categories must be an array of strings.",
+        });
+      }
+
+      for (const field of [
+        "annualTurnover",
+        "yearsOfExperience",
+      ]) {
+        const value = business[field];
+
+        if (
+          value !== undefined &&
+          value !== null &&
+          (
+            typeof value !== "number" ||
+            !Number.isFinite(value) ||
+            value < 0
+          )
+        ) {
+          return res.status(400).json({
+            message: `${field} must be a non-negative number or null.`,
+          });
+        }
+      }
+
+      // Use dot notation to update individual fields without
+      // overwriting the user's entire business object.
+      for (const [field, value] of Object.entries(business)) {
+        updates[`business.${field}`] =
+          typeof value === "string" ? value.trim() : value;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({
-        message: `Unsupported fields: ${invalid.join(", ")}`,
+        message: "No valid profile fields provided.",
       });
     }
 
-    if (updates.name !== undefined) {
-      if (typeof updates.name !== "string" || !updates.name.trim()) {
-        return res.status(400).json({ message: "Name cannot be empty." });
+    const user = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: updates },
+      {
+        new: true,
+        runValidators: true,
       }
+    );
+
+    if (!user) {
+      return res.status(404).json({
+        message: "User not found.",
+      });
     }
 
-    if (
-      updates.categories !== undefined &&
-      (!Array.isArray(updates.categories) ||
-        !updates.categories.every((item) => typeof item === "string"))
-    ) {
-      return res.status(400).json({ message: "Categories must be a list of strings." });
-    }
-
-    const numericFields = ["annualTurnover", "yearsOfExperience"];
-    for (const key of numericFields) {
-      if (
-        updates[key] !== undefined &&
-        updates[key] !== null &&
-        (!Number.isFinite(Number(updates[key])) || Number(updates[key]) < 0)
-      ) {
-        return res.status(400).json({ message: `${key} must be a non-negative number.` });
-      }
-    }
-
-    const user = await User.findById(req.userId);
-    if (!user) return res.status(404).json({ message: "User not found." });
-
-    if (updates.name !== undefined) user.name = updates.name.trim();
-
-    for (const key of allowed.filter((key) => key !== "name")) {
-      if (updates[key] !== undefined) user.business[key] = updates[key];
-    }
-
-    await user.save();
-    res.json({ user: publicUser(user) });
+    return res.json({
+      message: "Profile updated successfully.",
+      user: publicUser(user),
+    });
   } catch (error) {
     next(error);
   }

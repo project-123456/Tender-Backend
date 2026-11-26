@@ -15,11 +15,24 @@ const tenderSchema = new mongoose.Schema(
     source: { type: String, required: true },
     sourceUpdatedAt: { type: Date, default: null },
     lastCheckedAt: { type: Date, default: Date.now },
+    discoveryMode: {
+  type: String,
+  enum: ["tinyfish_search", "manual", "own_agent"],
+  default: "manual",
+},
   },
   { timestamps: true }
 );
 
-tenderSchema.index({ source: 1, externalId: 1 }, { unique: true });
-tenderSchema.index({ title: "text", description: "text", department: "text" });
+tenderSchema.index(
+  { source: 1, externalId: 1 },
+  { unique: true }
+);
+
+tenderSchema.index({
+  title: "text",
+  description: "text",
+  department: "text",
+});
 
 module.exports = mongoose.model("Tender", tenderSchema);
